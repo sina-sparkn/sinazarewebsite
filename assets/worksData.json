@@ -1,33 +1,78 @@
 [
   {
     "id": 1,
-    "projectName": "Moonink",
-    "alternativeName": "Web3 Shopping Dapp",
-    "url": "https://moonink.vercel.app",
-    "tech": "NextJs",
-    "year": 2022,
-    "status": "Done"
+    "projectName": "Coffin",
+    "alternativeName": "Universal ACP AI Agent Shell",
+    "url": "https://github.com/sina-sparkn/coffin",
+    "tech": "Go",
+    "year": 2026,
+    "status": "Ongoing..."
   },
   {
     "id": 2,
-    "projectName": "SF-Symbols",
-    "alternativeName": "React Icon Collection",
-    "url": "https://sf-symbols.vercel.app",
-    "tech": "NextJs",
-    "year": 2023,
+    "projectName": "Orbit",
+    "alternativeName": "Bilingual Cycle Companion for Telegram",
+    "url": "https://github.com/sina-sparkn/orbit",
+    "tech": "TGCloud",
+    "year": 2026,
     "status": "Done"
   },
   {
     "id": 3,
-    "projectName": "Last Portfolio Website",
-    "alternativeName": "2023 Edition of My Website",
-    "url": "https://sinazareoldwebsite.vercel.app",
-    "tech": "NextJs",
-    "year": 2023,
+    "projectName": "NutriScan",
+    "alternativeName": "AI Calorie Scanner & Macro Tracker",
+    "url": "https://macro-tracker-web-app.vercel.app",
+    "tech": "React / Vite",
+    "year": 2026,
     "status": "Done"
   },
   {
     "id": 4,
+    "projectName": "Remnoten",
+    "alternativeName": "Habit Tracker & Smart Reminder Assistant for Telegram",
+    "url": "https://github.com/sina-sparkn/Remnoten",
+    "tech": "React / TGCloud",
+    "year": 2026,
+    "status": "Done"
+  },
+  {
+    "id": 5,
+    "projectName": "SinaCooks",
+    "alternativeName": "Full-Stack Recipe Platform",
+    "url": "https://github.com/sina-sparkn/sinacooks",
+    "tech": "React / NestJs",
+    "year": 2026,
+    "status": "Done"
+  },
+  {
+    "id": 6,
+    "projectName": "Cheghad???",
+    "alternativeName": "Currency Price Tracking App",
+    "url": "https://cheghad.vercel.app",
+    "tech": "NextJs",
+    "year": 2026,
+    "status": "Done"
+  },
+  {
+    "id": 7,
+    "projectName": "Symbol Lab",
+    "alternativeName": "Apple SF Symbols Icon Collection",
+    "url": "https://sf-symbols.vercel.app",
+    "tech": "React / Vite",
+    "year": 2026,
+    "status": "Done"
+  },
+  {
+    "id": 8,
+    "projectName": "salammohandes.ir",
+    "alternativeName": "RTL Persian E-Commerce Storefront",
+    "url": "https://salammohandes.ir",
+    "tech": "NextJs",
+    "year": 2025,
+    "status": "Ongoing..."
+  },
+  {
+    "id": 9,
     "projectName": "Gazar Machine",
     "alternativeName": "",
     "url": "https://gazarmig-4ol6k3lsl-ssparknts-projects.vercel.app",
@@ -36,39 +81,21 @@
     "status": "Done"
   },
   {
-    "id": 5,
-    "projectName": "Gtat.ir",
-    "alternativeName": "",
-    "url": "https://gtat.ir",
+    "id": 10,
+    "projectName": "Last Portfolio Website",
+    "alternativeName": "2023 Edition of My Website",
+    "url": "https://sinazareoldwebsite.vercel.app",
     "tech": "NextJs",
-    "year": 2025,
-    "status": "Ongoing..."
+    "year": 2023,
+    "status": "Done"
   },
   {
-    "id": 6,
-    "projectName": "Negar Super App",
-    "alternativeName": "",
-    "url": "/",
+    "id": 11,
+    "projectName": "Moonink",
+    "alternativeName": "Web3 Shopping Dapp",
+    "url": "https://moonink.vercel.app",
     "tech": "NextJs",
-    "year": 2025,
-    "status": "Ongoing..."
-  },
-  {
-    "id": 7,
-    "projectName": "songbazz",
-    "alternativeName": "music stream app",
-    "url": "https://songbaaz.ir",
-    "tech": "NextJs",
-    "year": 2025,
-    "status": "Ongoing..."
-  },
-  {
-    "id": 8,
-    "projectName": "Cheghad???",
-    "alternativeName": "Currency Price Traking App",
-    "url": "https://cheghadshod.ir",
-    "tech": "NextJs",
-    "year": 2025,
+    "year": 2022,
     "status": "Done"
   }
 ]

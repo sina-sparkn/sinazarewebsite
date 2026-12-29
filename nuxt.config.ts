@@ -6,22 +6,23 @@ export default defineNuxtConfig({
   app: {
     pageTransition: { name: "page", mode: "out-in" },
     head: {
-      htmlAttrs: {
-        lang: 'en'
-      },
+      htmlAttrs: { lang: "en", dir: "ltr" },
       meta: [
-        { charset: 'utf-8' },
-        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'format-detection', content: 'telephone=no' }
+        { charset: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { name: "format-detection", content: "telephone=no" },
       ],
       link: [
-        { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
-        { rel: 'canonical', href: 'https://sinazare.xyz' },
-        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Satoshi:wght@300;400;500;600;700;800;900&display=swap' }
-      ]
-    }
+        { rel: "icon", type: "image/x-icon", href: "/favicon.ico" },
+        {
+          rel: "preload",
+          href: "/fonts/ClashGrotesk-Variable.woff2",
+          as: "font",
+          type: "font/woff2",
+          crossorigin: "",
+        },
+      ],
+    },
   },
 
   postcss: {
@@ -32,31 +33,12 @@ export default defineNuxtConfig({
   },
 
   css: ["~/assets/css/main.css"],
-  modules: [
-    "@nuxtjs/color-mode", 
-    "@nuxtjs/i18n"
-  ],
-  
-  i18n: {
-    vueI18n: "./i18n.config.ts",
-    detectBrowserLanguage: {
-      useCookie: true,
-      cookieKey: "i18n_redirected",
-      redirectOn: "root",
-    },
-    locales: [
-      { code: "en", iso: "en-US", name: "English" },
-      { code: "fa", iso: "fa-IR", name: "فارسی" }
-    ],
-    defaultLocale: "en",
-    strategy: "prefix_except_default"
-  },
+  modules: ["@nuxtjs/color-mode"],
 
-  // Runtime Config
   runtimeConfig: {
     public: {
-      siteUrl: 'https://sinazare.xyz',
-      siteName: 'Sina Zare Portfolio'
-    }
-  }
+      siteUrl: "https://sinazare.xyz",
+      siteName: "Sina Zare Portfolio",
+    },
+  },
 });

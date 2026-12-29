@@ -1,58 +1,129 @@
-/* Import local fonts */
 @import './fonts.css';
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Base font settings */
+:root {
+  --bg: #ffffff;
+  --fg: #111111;
+  --muted: #666666;
+  --rule: #e4e4e2;
+  --hover-bg: rgba(0, 0, 0, 0.045);
+  color-scheme: light;
+}
+
+.dark-mode {
+  --bg: #101010;
+  --fg: #f4f4f2;
+  --muted: #949490;
+  --rule: #262624;
+  --hover-bg: rgba(255, 255, 255, 0.06);
+  color-scheme: dark;
+}
+
 @layer base {
   html {
-    font-family: var(--font-satoshi);
+    font-family: var(--font-clash-grotesk);
+    background-color: var(--bg);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
-  
+
   body {
-    font-family: var(--font-satoshi);
+    font-family: var(--font-clash-grotesk);
     font-weight: 400;
+    background-color: var(--bg);
+    color: var(--fg);
+  }
+
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 4px;
+    border-radius: 4px;
   }
 }
 
-/* Custom font classes */
-.font-satoshi {
-  font-family: var(--font-satoshi);
+/* Telegram-style circular theme transition */
+::view-transition-group(root) {
+  animation-duration: 520ms;
 }
 
-.font-satoshi-light {
-  font-family: var(--font-satoshi);
-  font-weight: 300;
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
-.font-satoshi-normal {
-  font-family: var(--font-satoshi);
-  font-weight: 400;
+.theme-transitioning,
+.theme-transitioning * {
+  transition: none !important;
 }
 
-.font-satoshi-medium {
-  font-family: var(--font-satoshi);
+html.theme-to-dark::view-transition-old(root) {
+  z-index: 1;
+}
+html.theme-to-dark::view-transition-new(root) {
+  z-index: 9999;
+  animation: theme-reveal-expand 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
+}
+
+html.theme-to-light::view-transition-old(root) {
+  z-index: 9999;
+  animation: theme-reveal-shrink 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
+}
+html.theme-to-light::view-transition-new(root) {
+  z-index: 1;
+}
+
+@keyframes theme-reveal-expand {
+  from {
+    clip-path: circle(0px at var(--vt-x, 100%) var(--vt-y, 0%));
+  }
+  to {
+    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 100%) var(--vt-y, 0%));
+  }
+}
+
+@keyframes theme-reveal-shrink {
+  from {
+    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 100%) var(--vt-y, 0%));
+  }
+  to {
+    clip-path: circle(0px at var(--vt-x, 100%) var(--vt-y, 0%));
+  }
+}
+
+.display-name {
+  font-size: clamp(3rem, 5vw, 4.75rem);
+  line-height: 0.96;
+  letter-spacing: -0.035em;
   font-weight: 500;
 }
 
-.font-satoshi-semibold {
-  font-family: var(--font-satoshi);
-  font-weight: 600;
+.display-lead {
+  font-size: clamp(2.15rem, 4vw, 3.6rem);
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  font-weight: 500;
 }
 
-.font-satoshi-bold {
-  font-family: var(--font-satoshi);
-  font-weight: 700;
+.display-link {
+  font-size: clamp(2rem, 3.2vw, 3rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-weight: 400;
 }
 
-.font-satoshi-extrabold {
-  font-family: var(--font-satoshi);
-  font-weight: 800;
-}
-
-.font-satoshi-black {
-  font-family: var(--font-satoshi);
-  font-weight: 900;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

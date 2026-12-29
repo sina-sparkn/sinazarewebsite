@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: ['class', '.dark-mode'],
   content: [
     "./components/**/*.{js,vue,ts}",
     "./layouts/**/*.vue",
@@ -11,8 +12,8 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        'satoshi': ['var(--font-satoshi)'],
-        'sans': ['var(--font-satoshi)'],
+        'clash-grotesk': ['var(--font-clash-grotesk)'],
+        'sans': ['var(--font-clash-grotesk)'],
       },
     },
   },
