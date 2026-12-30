@@ -36,7 +36,7 @@
       @pointerleave="cancelHold"
       @click="onClick"
       @contextmenu.prevent
-      :aria-label="colorMode.value === 'dark' ? 'Switch to light theme (hold 1.8s for random color theme)' : 'Switch to dark theme (hold 1.8s for random color theme)'"
+      :aria-label="colorMode.value === 'dark' ? 'Switch to light theme (hold 1s for random color theme)' : 'Switch to dark theme (hold 1s for random color theme)'"
       class="theme-toggle relative block w-6 h-6 rounded-full text-white touch-none select-none transition-transform duration-150 hover:scale-110 active:scale-95"
       :class="isHolding ? '!scale-75' : ''"
     >
@@ -83,13 +83,15 @@ const showHoldHint = ref(false);
 
 let activeTransition = null;
 let holdTimer = 0;
+let holdShowTimer = 0;
 let holdHintTimer = 0;
 let hasHeld = false;
 let holdTriggered = false;
 
 const CUSTOM_THEME_KEY = "custom-theme";
 const LAST_HUE_KEY = "last-custom-hue";
-const HOLD_DELAY_MS = 1800;
+const HOLD_SHOW_DELAY_MS = 160;
+const HOLD_DELAY_MS = 1000;
 const HOLD_HINT_DELAY_MS = 5000;
 
 useHead({
@@ -120,6 +122,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(holdTimer);
+  clearTimeout(holdShowTimer);
   clearTimeout(holdHintTimer);
 });
 
@@ -347,11 +350,18 @@ function triggerHoldToggle() {
   runThemeTransition(() => applyCustomTheme(nextTheme), { splatter: true });
 }
 
+function clearHoldTimers() {
+  clearTimeout(holdTimer);
+  clearTimeout(holdShowTimer);
+}
+
 function onPointerDown(event) {
   if (event.button !== 0 && event.pointerType === "mouse") return;
   holdTriggered = false;
-  isHolding.value = true;
-  clearTimeout(holdTimer);
+  clearHoldTimers();
+  holdShowTimer = window.setTimeout(() => {
+    isHolding.value = true;
+  }, HOLD_SHOW_DELAY_MS);
   holdTimer = window.setTimeout(() => {
     holdTriggered = true;
     isHolding.value = false;
@@ -360,12 +370,12 @@ function onPointerDown(event) {
 }
 
 function onPointerUp() {
-  clearTimeout(holdTimer);
+  clearHoldTimers();
   isHolding.value = false;
 }
 
 function cancelHold() {
-  clearTimeout(holdTimer);
+  clearHoldTimers();
   isHolding.value = false;
 }
 
@@ -405,7 +415,7 @@ function onClick(event) {
 }
 
 .hold-ring.is-holding .hold-ring-progress {
-  animation: hold-ring-fill 1800ms linear forwards;
+  animation: hold-ring-fill 840ms linear forwards;
 }
 
 @keyframes hold-ring-fill {
