@@ -5,8 +5,10 @@
       type="button"
       @click="changeTheme"
       :aria-label="colorMode.value === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
-      class="w-6 h-6 rounded-full bg-[var(--fg)] transition-transform duration-150 hover:scale-110 active:scale-95"
-    />
+      class="theme-toggle relative block w-6 h-6 rounded-full transition-transform duration-150 hover:scale-110 active:scale-95"
+    >
+      <span class="theme-toggle-core" aria-hidden="true" />
+    </button>
   </div>
 
   <div class="max-w-[1440px] mx-auto px-6 md:px-10">
@@ -111,6 +113,31 @@ async function changeTheme(event) {
 </script>
 
 <style>
+.theme-toggle-core {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background-color: var(--fg);
+  will-change: transform;
+  animation: theme-breathe-core 3.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+@keyframes theme-breathe-core {
+  0%, 100% {
+    transform: scale(0.9);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle-core {
+    animation: none;
+  }
+}
+
 .page-enter-active,
 .page-leave-active {
   transition: opacity 220ms ease, filter 220ms ease;
