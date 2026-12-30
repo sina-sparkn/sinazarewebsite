@@ -36,7 +36,7 @@
       @pointerleave="cancelHold"
       @click="onClick"
       @contextmenu.prevent
-      :aria-label="colorMode.value === 'dark' ? 'Switch to light theme (hold 1s for random color theme)' : 'Switch to dark theme (hold 1s for random color theme)'"
+      aria-label="Toggle color theme (hold 1s for random color theme)"
       class="theme-toggle relative block w-6 h-6 rounded-full text-white touch-none select-none transition-transform duration-150 hover:scale-110 active:scale-95"
       :class="isHolding ? '!scale-75' : ''"
     >
@@ -115,6 +115,16 @@ useHead({
 });
 
 onMounted(() => {
+  try {
+    if (
+      localStorage.getItem(CUSTOM_THEME_KEY) ||
+      document.documentElement.classList.contains("custom-theme")
+    ) {
+      hasHeld = true;
+      return;
+    }
+  } catch {}
+
   holdHintTimer = window.setTimeout(() => {
     if (!hasHeld) showHoldHint.value = true;
   }, HOLD_HINT_DELAY_MS);

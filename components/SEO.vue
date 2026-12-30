@@ -1,6 +1,8 @@
-<template>
-  <!-- This component doesn't render anything visible -->
-</template>
+<script>
+export default {
+  render: () => null,
+};
+</script>
 
 <script setup>
 const props = defineProps({

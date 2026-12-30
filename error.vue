@@ -87,10 +87,16 @@
           {{ headline }}
         </p>
         <p
-          v-if="requestedPath"
+          v-if="is404 && requestedPath"
           class="text-sm text-[var(--muted)] mt-1 truncate max-w-[52ch]"
         >
           {{ requestedPath }}
+        </p>
+        <p
+          v-else-if="!is404 && errorDetail"
+          class="text-sm text-[var(--muted)] mt-1 truncate max-w-[52ch]"
+        >
+          {{ errorDetail }}
         </p>
       </div>
 
@@ -119,11 +125,14 @@ const props = defineProps({
   },
 });
 
-const statusCode = computed(() => Number(props.error?.statusCode) || 404);
+const statusCode = computed(() => Number(props.error?.statusCode) || 500);
 const is404 = computed(() => statusCode.value === 404);
 const digits = computed(() => String(statusCode.value).split(""));
 const headline = computed(() =>
   is404.value ? "This page does not exist." : "Something went wrong."
+);
+const errorDetail = computed(
+  () => props.error?.statusMessage || props.error?.message || ""
 );
 const requestedPath = computed(() => {
   const raw = props.error?.url;
