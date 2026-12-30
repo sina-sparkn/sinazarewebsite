@@ -89,6 +89,11 @@
   mask-size: 0px 0px;
 }
 
+html.theme-splatter::view-transition-new(root) {
+  -webkit-mask-image: var(--vt-splatter-mask);
+  mask-image: var(--vt-splatter-mask);
+}
+
 .theme-transitioning,
 .theme-transitioning * {
   transition: none !important;

@@ -621,7 +621,7 @@ function onResize() {
   if (!hasGrabbed) {
     hintTimer = window.setTimeout(() => {
       if (!hasGrabbed && !engaged.value) showHint.value = true;
-    }, 10000);
+    }, 5000);
   }
   onViewportChange();
 }
