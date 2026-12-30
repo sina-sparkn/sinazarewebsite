@@ -52,26 +52,50 @@ async function changeTheme(event) {
     return;
   }
 
+  if (activeTransition) {
+    activeTransition.skipTransition();
+    activeTransition = null;
+  }
+
   const rect = (toggleBtn.value || event.currentTarget).getBoundingClientRect();
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
-  const endRadius = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y)
-  );
+  const vw = Math.max(window.innerWidth, document.documentElement.clientWidth);
+  const vh = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const endRadius = Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y));
 
-  root.style.setProperty("--vt-x", `${x}px`);
-  root.style.setProperty("--vt-y", `${y}px`);
-  root.style.setProperty("--vt-r", `${endRadius}px`);
+  // Solid core ends at 84% of the radial gradient mask, so scale past the farthest corner
+  const endDiameter = Math.ceil((endRadius / 0.84) * 2);
 
-  const dirClass = next === "dark" ? "theme-to-dark" : "theme-to-light";
-  root.classList.remove("theme-to-dark", "theme-to-light");
-  root.classList.add("theme-transitioning", dirClass);
+  root.classList.add("theme-transitioning");
 
   const transition = document.startViewTransition(() => {
     applyThemeClass(next);
   });
   activeTransition = transition;
+
+  transition.ready
+    .then(() => {
+      if (activeTransition !== transition) return;
+      document.documentElement.animate(
+        {
+          maskSize: ["0px 0px", `${endDiameter}px ${endDiameter}px`],
+          maskPosition: [
+            `${x}px ${y}px`,
+            `${x - endDiameter / 2}px ${y - endDiameter / 2}px`,
+          ],
+        },
+        {
+          duration: 550,
+          easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+          fill: "forwards",
+          pseudoElement: "::view-transition-new(root)",
+        }
+      );
+    })
+    .catch(() => {
+      // Skipped by a rapid subsequent click
+    });
 
   try {
     await transition.finished;
@@ -79,7 +103,7 @@ async function changeTheme(event) {
     // Skipped by a rapid subsequent click
   } finally {
     if (activeTransition === transition) {
-      root.classList.remove("theme-transitioning", dirClass);
+      root.classList.remove("theme-transitioning");
       activeTransition = null;
     }
   }

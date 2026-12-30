@@ -4,7 +4,7 @@
     <SearchEngineVerification />
 
     <div
-      class="w-full grid grid-cols-1 md:grid-cols-[minmax(220px,32%)_minmax(0,1fr)] gap-20 md:gap-10 lg:gap-14 items-start pt-8 md:pt-10 pb-28"
+      class="w-full grid grid-cols-1 md:grid-cols-[minmax(220px,32%)_minmax(0,1fr)] gap-20 md:gap-10 lg:gap-14 items-start pt-8 md:pt-10 pb-28 md:pb-0"
     >
       <!-- Sticky identity column -->
       <header class="md:sticky md:top-10 md:h-[calc(100vh-5rem)] pr-12 md:pr-0">
@@ -12,7 +12,7 @@
       </header>
 
       <!-- Scrolling content column -->
-      <div id="main-content" class="min-w-0 max-w-[48rem] md:pr-10">
+      <div id="main-content" class="min-w-0 max-w-[48rem] md:pr-10 md:pb-28">
         <h2 class="display-lead cursor-default pt-0 md:pt-1">
           Independent Creative Developer with 4Y of Experience
         </h2>

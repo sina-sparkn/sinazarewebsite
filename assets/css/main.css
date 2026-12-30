@@ -47,54 +47,51 @@
   }
 }
 
-/* Telegram-style circular theme transition */
-::view-transition-group(root) {
-  animation-duration: 520ms;
-}
-
+/* Telegram-style feathered circular theme transition (always expands from toggle button) */
+::view-transition-group(root),
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+  -webkit-mask-image: radial-gradient(
+    circle closest-side,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.92) 87.5%,
+    rgba(0, 0, 0, 0.7) 91%,
+    rgba(0, 0, 0, 0.4) 94.5%,
+    rgba(0, 0, 0, 0.14) 97.5%,
+    rgba(0, 0, 0, 0.03) 99%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    circle closest-side,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.92) 87.5%,
+    rgba(0, 0, 0, 0.7) 91%,
+    rgba(0, 0, 0, 0.4) 94.5%,
+    rgba(0, 0, 0, 0.14) 97.5%,
+    rgba(0, 0, 0, 0.03) 99%,
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 0px 0px;
+  mask-size: 0px 0px;
+}
+
 .theme-transitioning,
 .theme-transitioning * {
   transition: none !important;
-}
-
-html.theme-to-dark::view-transition-old(root) {
-  z-index: 1;
-}
-html.theme-to-dark::view-transition-new(root) {
-  z-index: 9999;
-  animation: theme-reveal-expand 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
-
-html.theme-to-light::view-transition-old(root) {
-  z-index: 9999;
-  animation: theme-reveal-shrink 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
-html.theme-to-light::view-transition-new(root) {
-  z-index: 1;
-}
-
-@keyframes theme-reveal-expand {
-  from {
-    clip-path: circle(0px at var(--vt-x, 100%) var(--vt-y, 0%));
-  }
-  to {
-    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 100%) var(--vt-y, 0%));
-  }
-}
-
-@keyframes theme-reveal-shrink {
-  from {
-    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 100%) var(--vt-y, 0%));
-  }
-  to {
-    clip-path: circle(0px at var(--vt-x, 100%) var(--vt-y, 0%));
-  }
 }
 
 .display-name {
