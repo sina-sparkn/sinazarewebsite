@@ -11,7 +11,7 @@
       aria-hidden="true"
     >
       <path
-        v-for="(d, i) in linkPaths"
+        v-for="(d, i) in view.paths"
         :key="i"
         :d="d"
         fill="none"
@@ -22,7 +22,7 @@
         class="opacity-40"
       />
       <circle
-        v-for="(p, i) in pinDots"
+        v-for="(p, i) in view.dots"
         :key="`p-${i}`"
         :cx="p.x"
         :cy="p.y"
@@ -85,12 +85,12 @@
     <!-- Active physics layer on desktop -->
     <template v-if="engaged">
       <span
-        v-for="(b, i) in letterStates"
+        v-for="(b, i) in view.letters"
         :key="i"
         aria-hidden="true"
-        class="display-name absolute top-0 left-0 inline-block whitespace-nowrap will-change-transform cursor-grab active:cursor-grabbing touch-none"
+        class="display-name !m-0 !p-0 absolute top-0 left-0 inline-block whitespace-nowrap will-change-transform cursor-grab active:cursor-grabbing touch-none"
         :class="i === draggingIdx ? 'z-20' : 'z-10'"
-        :style="letterStyle(b)"
+        :style="b.style"
         @pointerdown="(e) => onGrab(i, e)"
       >{{ b.label }}</span>
     </template>
@@ -98,22 +98,258 @@
 </template>
 
 <script setup>
+// XPBD rigid bodies + particle rope. Many small substeps: stable, no jitter.
 const LETTERS = ["S", "i", "n", "a", "Z", "a", "r", "e"];
-const SPACE_AFTER = 3; // word gap between "a" (Sina) and "Z" (Zare)
+const SPACE_AFTER = 3;
 
-// Fixed-timestep Verlet + rigid-body-inspired torque physics
-const FIXED_DT = 1 / 60;
-const SUBSTEPS = 2;
-const GRAVITY = 3400; // px/s² — heavy, snappy real-world drop
-const AIR_DRAG = 0.992;
-const ANG_DRAG = 0.94;
-const CORD_DRAG = 0.9;
-const RESTITUTION = 0.36;
-const FLOOR_FRICTION = 0.78;
-const MAX_SPEED = 3200; // px/s safety clamp
-const CONSTRAINT_ITERS = 14;
-const CHAIN_INNER_NODES = 2; // supple 3-segment cord between each letter pair
+const GRAVITY = 4200; // px/s² (real 9.81 m/s² at 96 dpi is about 3780)
+const STEP = 1 / 720; // max substep, s
+const ITERATIONS = 6; // rope stiffness
+const RESTITUTION = 0.22; // bounciness, 0 = none
+const BOUNCE_MIN = 140; // impacts slower than this do not bounce, px/s
+const MU_STATIC = 0.75;
+const MU_KINETIC = 0.55;
+const ROPE_NODES = 3;
+const MAX_PUSH = 6; // max overlap removed per substep, px
+const MAX_SPEED = 5000;
+const WALL = 2000; // half thickness of the invisible walls
 
+function createBody(x, y, mass, hw = 0, hh = 0) {
+  return {
+    x, y, a: 0,
+    vx: 0, vy: 0, w: 0,
+    px: x, py: y, pa: 0, // pose before the substep
+    ux: 0, uy: 0, uw: 0, // velocity before contact solving
+    hw, hh,
+    invM: mass ? 1 / mass : 0,
+    invI: mass && hw ? 3 / (mass * (hw * hw + hh * hh)) : 0,
+  };
+}
+
+function rotate(x, y, a) {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: x * c - y * s, y: x * s + y * c };
+}
+
+// Generalized inverse mass of a body at offset r along unit normal n
+function weight(body, r, nx, ny) {
+  const rn = r.x * ny - r.y * nx;
+  return body.invM + body.invI * rn * rn;
+}
+
+// Move point A by (dx, dy) relative to point B, shared by mass and inertia
+function correct(A, ra, B, rb, dx, dy) {
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) return;
+  const nx = dx / len;
+  const ny = dy / len;
+  const sum = weight(A, ra, nx, ny) + weight(B, rb, nx, ny);
+  if (!sum) return;
+  const ix = (nx * len) / sum;
+  const iy = (ny * len) / sum;
+  A.x += ix * A.invM;
+  A.y += iy * A.invM;
+  A.a += (ra.x * iy - ra.y * ix) * A.invI;
+  B.x -= ix * B.invM;
+  B.y -= iy * B.invM;
+  B.a -= (rb.x * iy - rb.y * ix) * B.invI;
+}
+
+// Same as correct(), applied to velocities
+function impulse(A, ra, B, rb, dvx, dvy) {
+  const len = Math.hypot(dvx, dvy);
+  if (len < 1e-9) return;
+  const nx = dvx / len;
+  const ny = dvy / len;
+  const sum = weight(A, ra, nx, ny) + weight(B, rb, nx, ny);
+  if (!sum) return;
+  const ix = dvx / sum;
+  const iy = dvy / sum;
+  A.vx += ix * A.invM;
+  A.vy += iy * A.invM;
+  A.w += (ra.x * iy - ra.y * ix) * A.invI;
+  B.vx -= ix * B.invM;
+  B.vy -= iy * B.invM;
+  B.w -= (rb.x * iy - rb.y * ix) * B.invI;
+}
+
+// Corners (or the center of a rope node) of A against box B
+function collide(A, B, contacts) {
+  const reach = Math.hypot(A.hw, A.hh) + Math.hypot(B.hw, B.hh);
+  if (Math.abs(A.x - B.x) > reach || Math.abs(A.y - B.y) > reach) return;
+
+  const corners = A.hw ? CORNERS : CENTER;
+  for (const [sx, sy] of corners) {
+    const ax = sx * A.hw;
+    const ay = sy * A.hh;
+    const ra = rotate(ax, ay, A.a);
+    const wx = A.x + ra.x;
+    const wy = A.y + ra.y;
+    const local = rotate(wx - B.x, wy - B.y, -B.a);
+    const ox = B.hw - Math.abs(local.x);
+    const oy = B.hh - Math.abs(local.y);
+    if (ox <= 0 || oy <= 0) continue;
+
+    const n =
+      ox < oy
+        ? rotate(Math.sign(local.x) || 1, 0, B.a)
+        : rotate(0, Math.sign(local.y) || -1, B.a);
+    const depth = Math.min(ox, oy, MAX_PUSH);
+    const rb = { x: wx - B.x, y: wy - B.y };
+    const bLocal = rotate(rb.x, rb.y, -B.a);
+
+    // Closing speed before the solve, used for restitution
+    const vn =
+      (A.ux - A.uw * ra.y - (B.ux - B.uw * rb.y)) * n.x +
+      (A.uy + A.uw * ra.x - (B.uy + B.uw * rb.x)) * n.y;
+
+    correct(A, ra, B, rb, n.x * depth, n.y * depth);
+
+    // Static friction: undo sideways slip of the contact point
+    const a1 = rotate(ax, ay, A.a);
+    const a0 = rotate(ax, ay, A.pa);
+    const b1 = rotate(bLocal.x, bLocal.y, B.a);
+    const b0 = rotate(bLocal.x, bLocal.y, B.pa);
+    const sxp = A.x + a1.x - (A.px + a0.x) - (B.x + b1.x - (B.px + b0.x));
+    const syp = A.y + a1.y - (A.py + a0.y) - (B.y + b1.y - (B.py + b0.y));
+    const along = sxp * n.x + syp * n.y;
+    const tx = sxp - along * n.x;
+    const ty = syp - along * n.y;
+    if (Math.hypot(tx, ty) < MU_STATIC * depth) correct(A, a1, B, b1, -tx, -ty);
+
+    contacts.push({ A, B, ax, ay, bx: bLocal.x, by: bLocal.y, n, depth, vn });
+  }
+}
+
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+const CENTER = [[0, 0]];
+
+function solveContactVelocity(c, h) {
+  const { A, B, n } = c;
+  const ra = rotate(c.ax, c.ay, A.a);
+  const rb = rotate(c.bx, c.by, B.a);
+  const rvx = A.vx - A.w * ra.y - (B.vx - B.w * rb.y);
+  const rvy = A.vy + A.w * ra.x - (B.vy + B.w * rb.x);
+  const vn = rvx * n.x + rvy * n.y;
+  const tx = rvx - vn * n.x;
+  const ty = rvy - vn * n.y;
+  const vt = Math.hypot(tx, ty);
+
+  // Kinetic friction
+  if (vt > 1e-6) {
+    const k = Math.min((MU_KINETIC * c.depth) / h, vt) / vt;
+    impulse(A, ra, B, rb, -tx * k, -ty * k);
+  }
+
+  // Set the separation speed: removes pop-out bouncing, keeps real impacts
+  const target = c.vn < -BOUNCE_MIN ? -c.vn * RESTITUTION : 0;
+  const dv = target - vn;
+  impulse(A, ra, B, rb, n.x * dv, n.y * dv);
+}
+
+// Rope segment: pulls only, never pushes
+function solveRope({ A, B, la, lb, length }) {
+  const ra = rotate(la.x, la.y, A.a);
+  const rb = rotate(lb.x, lb.y, B.a);
+  const dx = B.x + rb.x - (A.x + ra.x);
+  const dy = B.y + rb.y - (A.y + ra.y);
+  const dist = Math.hypot(dx, dy);
+  if (dist <= length) return;
+  const k = (dist - length) / dist;
+  correct(A, ra, B, rb, dx * k, dy * k);
+}
+
+function substep(world, h) {
+  const { bodies, nodes, ropes, tethers, statics, grab } = world;
+  const held = grab ? bodies.indexOf(grab.body) : 0;
+  const moving = [...bodies, ...nodes];
+
+  for (const b of moving) {
+    b.px = b.x;
+    b.py = b.y;
+    b.pa = b.a;
+    const drag = Math.exp(-(b.hw ? 0.12 : 1.5) * h); // air
+    b.vx *= drag;
+    b.vy = b.vy * drag + GRAVITY * h;
+    b.w *= Math.exp(-(grab && b === grab.body ? 3 : 0.6) * h);
+    b.x += b.vx * h;
+    b.y += b.vy * h;
+    b.a += b.w * h;
+    b.ux = b.vx;
+    b.uy = b.vy;
+    b.uw = b.w;
+  }
+
+  if (grab) {
+    // Smooth the pointer so a release keeps the throw speed
+    const t = 1 - Math.exp(-h / 0.012);
+    grab.target.x += (grab.pointer.x - grab.target.x) * t;
+    grab.target.y += (grab.pointer.y - grab.target.y) * t;
+  }
+
+  // Solve pull from the held letter outward, so tension reaches the tail at once
+  const distance = (i) => (i >= held ? i - held : held - i - 1);
+  const outward = tethers.map((_, i) => i).sort((a, b) => distance(a) - distance(b));
+
+  for (let it = 0; it < ITERATIONS; it++) {
+    for (const i of outward) solveRope(tethers[i]);
+    for (let k = 0; k < ropes.length; k++) {
+      solveRope(ropes[it % 2 ? ropes.length - 1 - k : k]);
+    }
+    if (grab) {
+      // Pin the grabbed spot to the cursor; the letter swings around it
+      const r = rotate(grab.local.x, grab.local.y, grab.body.a);
+      const g = grab.body;
+      correct(g, r, grab.target, ZERO, grab.target.x - g.x - r.x, grab.target.y - g.y - r.y);
+    }
+  }
+
+  const contacts = [];
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      collide(bodies[i], bodies[j], contacts);
+      collide(bodies[j], bodies[i], contacts);
+    }
+    for (const s of statics) {
+      collide(bodies[i], s, contacts);
+      if (s.isShelf) collide(s, bodies[i], contacts);
+    }
+  }
+  for (const n of nodes) {
+    for (const s of statics) collide(n, s, contacts);
+  }
+
+  for (const b of moving) {
+    b.vx = (b.x - b.px) / h;
+    b.vy = (b.y - b.py) / h;
+    b.w = (b.a - b.pa) / h;
+  }
+  for (const c of contacts) solveContactVelocity(c, h);
+
+  // Rolling resistance: slow letters in contact come to a true stop
+  for (const b of new Set(contacts.map((c) => c.A))) {
+    if (b.invM && Math.hypot(b.vx, b.vy) < 25 && Math.abs(b.w) < 1) {
+      const k = Math.exp(-10 * h);
+      b.vx *= k;
+      b.vy *= k;
+      b.w *= k;
+    }
+  }
+
+  for (const b of moving) {
+    const speed = Math.hypot(b.vx, b.vy);
+    if (speed > MAX_SPEED) {
+      b.vx *= MAX_SPEED / speed;
+      b.vy *= MAX_SPEED / speed;
+    }
+    b.w = Math.max(-30, Math.min(30, b.w));
+  }
+}
+
+const ZERO = { x: 0, y: 0 };
+
+// ---------- component state ----------
 const arena = ref(null);
 const shelfEl = ref(null);
 const letterEls = [];
@@ -125,717 +361,282 @@ const interactive = ref(false);
 const engaged = ref(false);
 const draggingIdx = ref(-1);
 const showHint = ref(false);
-const letterStates = reactive(
-  LETTERS.map((label) => ({ label, x: 0, y: 0, w: 0, h: 0, angle: 0 }))
-);
-const linkPaths = ref([]);
-const pinDots = ref([]);
+const view = shallowRef({ letters: [], paths: [], dots: [] });
 
+const world = { bodies: [], nodes: [], ropes: [], tethers: [], statics: [], grab: null };
+let glyphs = []; // { cx, cy } ink center inside each span
+let rafId = 0;
+let lastTime = 0;
+let calmTime = 0;
+let rest = []; // poses used to detect stillness
 let hintTimer = 0;
 let hasGrabbed = false;
 
-let bodies = [];
-let links = []; // { segLen, nodes: [{ x, y, ox, oy }] }
-let dragIdx = -1;
-let grabLocalX = 0;
-let grabLocalY = 0;
-let ptrX = 0;
-let ptrY = 0;
-let ptrHistory = []; // [{ x, y, t }]
-let bounds = { minX: 0, maxX: 400, minY: 0, maxY: 600 };
-let shelf = null;
-let rafId = 0;
-let lastTime = 0;
-let accumulator = 0;
-let sleepCounter = 0;
-
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
-function normalizeAngle(a) {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
-}
-
-function rotatedHalfExtents(b) {
-  const c = Math.abs(Math.cos(b.angle));
-  const s = Math.abs(Math.sin(b.angle));
+// Collision boxes follow the visible ink, not the CSS line box
+function measureGlyph(el, ch, ctx) {
+  const cs = getComputedStyle(el);
+  ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText(cs.textTransform === "uppercase" ? ch.toUpperCase() : ch);
+  const fa = m.fontBoundingBoxAscent ?? parseFloat(cs.fontSize) * 0.8;
+  const fd = m.fontBoundingBoxDescent ?? parseFloat(cs.fontSize) * 0.2;
+  const baseline = (el.offsetHeight - fa - fd) / 2 + fa;
   return {
-    ehw: b.colW * c + b.colH * s,
-    ehh: b.colW * s + b.colH * c,
+    cx: (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2,
+    cy: baseline + (m.actualBoundingBoxDescent - m.actualBoundingBoxAscent) / 2,
+    hw: Math.max(4, (m.actualBoundingBoxRight + m.actualBoundingBoxLeft) / 2),
+    hh: Math.max(4, (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / 2),
   };
 }
 
-function localToWorld(b, lx, ly) {
-  const c = Math.cos(b.angle);
-  const s = Math.sin(b.angle);
-  return {
-    x: b.x + lx * c - ly * s,
-    y: b.y + lx * s + ly * c,
-  };
-}
-
-function worldToLocal(b, wx, wy) {
-  const dx = wx - b.x;
-  const dy = wy - b.y;
-  const c = Math.cos(-b.angle);
-  const s = Math.sin(-b.angle);
-  return {
-    x: dx * c - dy * s,
-    y: dx * s + dy * c,
-  };
-}
-
-function getPin(b, side) {
-  // Pins sit slightly above center so letters swing upright like real charms on a chain
-  const lx = side === "right" ? b.colW - 1 : -b.colW + 1;
-  const ly = -b.colH * 0.2;
-  return localToWorld(b, lx, ly);
-}
-
-function measureArena() {
-  if (!arena.value) return;
+// Screen edges and the text ledge, in arena coordinates
+function measureStatics() {
   const r = arena.value.getBoundingClientRect();
-  const rightCol = document.getElementById("main-content")?.getBoundingClientRect();
-  bounds = {
-    minX: -r.left,
-    maxX: rightCol ? Math.max(r.width, rightCol.left - r.left - 12) : r.width,
-    minY: -r.top,
-    maxY: window.innerHeight - r.top,
-  };
-  if (shelfEl.value) {
-    const sr = shelfEl.value.getBoundingClientRect();
-    shelf = {
-      left: sr.left - r.left,
-      right: sr.right - r.left,
-      top: sr.top - r.top - 2,
-      bottom: sr.bottom - r.top,
-    };
-  } else {
-    shelf = null;
-  }
-}
+  const main = document.getElementById("main-content")?.getBoundingClientRect();
+  const minX = -r.left;
+  const maxX = main ? Math.max(r.width, main.left - r.left - 12) : r.width;
+  const minY = -r.top;
+  const maxY = window.innerHeight - r.top;
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+  const box = (x, y, hw, hh) => createBody(x, y, 0, hw, hh);
 
-function letterStyle(b) {
-  return {
-    transform: `translate3d(${b.x - b.w / 2}px, ${b.y - b.h / 2}px, 0) rotate(${b.angle}rad)`,
-  };
+  world.statics = [
+    box(midX, maxY + WALL, 10000, WALL), // floor
+    box(midX, minY - WALL, 10000, WALL), // ceiling
+    box(minX - WALL, midY, WALL, 10000), // left
+    box(maxX + WALL, midY, WALL, 10000), // right
+  ];
+
+  if (shelfEl.value) {
+    const s = shelfEl.value.getBoundingClientRect();
+    const top = s.top - r.top - 2;
+    const shelf = box(
+      s.left - r.left + s.width / 2,
+      (top + s.bottom - r.top) / 2,
+      s.width / 2 + 4,
+      (s.bottom - r.top - top) / 2
+    );
+    shelf.isShelf = true;
+    world.statics.push(shelf);
+  }
 }
 
 function initPhysics() {
-  measureArena();
   const ar = arena.value.getBoundingClientRect();
+  const ctx = document.createElement("canvas").getContext("2d");
+  glyphs = LETTERS.map((ch, i) => measureGlyph(letterEls[i], ch, ctx));
+  const area = glyphs.reduce((sum, g) => sum + g.hw * g.hh, 0) / glyphs.length;
 
-  bodies = LETTERS.map((label, i) => {
+  world.bodies = glyphs.map((g, i) => {
     const r = letterEls[i].getBoundingClientRect();
-    const cx = r.left - ar.left + r.width / 2;
-    const cy = r.top - ar.top + r.height / 2;
-    // Tight glyph collision box removes empty CSS line-height hover gaps
-    const colW = r.width * 0.46;
-    const colH = r.height * 0.37;
-    const mass = Math.max(0.55, (r.width * r.height) / 3600);
-    const invMass = 1 / mass;
-    // Moment of inertia of a rectangle about its center
-    const inertia = (mass * (colW * colW * 4 + colH * colH * 4)) / 12;
-    const invInertia = 1 / Math.max(inertia, 80);
-    return {
-      label,
-      x: cx,
-      y: cy,
-      vx: 0,
-      vy: 0,
-      w: r.width,
-      h: r.height,
-      colW,
-      colH,
-      angle: 0,
-      omega: 0,
-      mass,
-      invMass,
-      invInertia,
-      grounded: false,
-    };
+    const mass = Math.max(0.6, (g.hw * g.hh) / area);
+    return createBody(r.left - ar.left + g.cx, r.top - ar.top + g.cy, mass, g.hw, g.hh);
   });
+  world.nodes = [];
+  world.ropes = [];
+  world.tethers = [];
 
-  links = [];
-  for (let i = 0; i < bodies.length - 1; i++) {
-    const a = getPin(bodies[i], "right");
-    const b = getPin(bodies[i + 1], "left");
-    const restDist = Math.hypot(b.x - a.x, b.y - a.y);
-    const slack = i === SPACE_AFTER ? 26 : 16;
-    const totalLen = Math.max(20, restDist + slack);
-    const segLen = totalLen / (CHAIN_INNER_NODES + 1);
-    const nodes = Array.from({ length: CHAIN_INNER_NODES }, (_, k) => {
-      const t = (k + 1) / (CHAIN_INNER_NODES + 1);
-      const nx = a.x + (b.x - a.x) * t;
-      const ny = a.y + (b.y - a.y) * t;
-      return { x: nx, y: ny, ox: nx, oy: ny };
-    });
-    links.push({ segLen, nodes });
+  for (let i = 0; i < world.bodies.length - 1; i++) {
+    const A = world.bodies[i];
+    const B = world.bodies[i + 1];
+    // Pins sit above the center of mass so hanging letters stay upright
+    const la = { x: A.hw, y: -A.hh * 0.6 };
+    const lb = { x: -B.hw, y: -B.hh * 0.6 };
+    const ax = A.x + la.x;
+    const ay = A.y + la.y;
+    const bx = B.x + lb.x;
+    const by = B.y + lb.y;
+    const total = Math.hypot(bx - ax, by - ay) + (i === SPACE_AFTER ? 26 : 18);
+    const length = total / (ROPE_NODES + 1);
+    world.tethers.push({ A, B, la, lb, length: total });
+
+    let prev = A;
+    let prevLocal = la;
+    for (let k = 1; k <= ROPE_NODES; k++) {
+      const t = k / (ROPE_NODES + 1);
+      const node = createBody(ax + (bx - ax) * t, ay + (by - ay) * t, 0.12);
+      world.nodes.push(node);
+      world.ropes.push({ A: prev, B: node, la: prevLocal, lb: ZERO, length });
+      prev = node;
+      prevLocal = ZERO;
+    }
+    world.ropes.push({ A: prev, B, la: prevLocal, lb, length });
   }
 
-  syncView();
+  measureStatics();
+  render();
 }
 
-function syncView() {
-  for (let i = 0; i < bodies.length; i++) {
-    const s = letterStates[i];
-    const b = bodies[i];
-    s.x = b.x;
-    s.y = b.y;
-    s.w = b.w;
-    s.h = b.h;
-    s.angle = b.angle;
-  }
-
+function render() {
   const paths = [];
   const dots = [];
-  for (let i = 0; i < links.length; i++) {
-    const a = getPin(bodies[i], "right");
-    const b = getPin(bodies[i + 1], "left");
-    const pts = [a, ...links[i].nodes, b];
-    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-    for (let k = 1; k < pts.length - 1; k++) {
-      const mx = ((pts[k].x + pts[k + 1].x) / 2).toFixed(1);
-      const my = ((pts[k].y + pts[k + 1].y) / 2).toFixed(1);
-      d += ` Q ${pts[k].x.toFixed(1)} ${pts[k].y.toFixed(1)} ${mx} ${my}`;
+  const perLink = ROPE_NODES + 1;
+
+  for (let i = 0; i < world.ropes.length; i += perLink) {
+    const first = world.ropes[i];
+    const last = world.ropes[i + perLink - 1];
+    const ra = rotate(first.la.x, first.la.y, first.A.a);
+    const rb = rotate(last.lb.x, last.lb.y, last.B.a);
+    const a = { x: first.A.x + ra.x, y: first.A.y + ra.y };
+    const b = { x: last.B.x + rb.x, y: last.B.y + rb.y };
+    const mid = world.ropes.slice(i, i + ROPE_NODES).map((s) => s.B);
+
+    let d = `M ${a.x} ${a.y}`;
+    for (let k = 0; k < mid.length; k++) {
+      const next = k === mid.length - 1 ? b : mid[k + 1];
+      const end = k === mid.length - 1 ? b : { x: (mid[k].x + next.x) / 2, y: (mid[k].y + next.y) / 2 };
+      d += ` Q ${mid[k].x} ${mid[k].y} ${end.x} ${end.y}`;
     }
-    const last = pts[pts.length - 1];
-    d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
     paths.push(d);
     dots.push(a, b);
   }
-  linkPaths.value = paths;
-  pinDots.value = dots;
-}
 
-// Apply a positional correction at a world-space point on a body (creates real torque!)
-function applyBodyCorrection(b, px, py, cx, cy, stiffness = 1) {
-  const rx = px - b.x;
-  const ry = py - b.y;
-  const dx = cx * stiffness;
-  const dy = cy * stiffness;
-  b.x += dx;
-  b.y += dy;
-  // Cross product r × Δp drives damped realistic rotational swing
-  const torque = rx * dy - ry * dx;
-  const tScale = b.grounded ? 0.06 : 0.2;
-  b.angle += clamp(torque * b.invInertia * tScale, -0.07, 0.07);
-}
-
-// Spring-pin the grabbed local point directly to the cursor (pendulum swing!)
-function solveGrab(dt) {
-  if (dragIdx === -1) return;
-  const b = bodies[dragIdx];
-  const worldGrab = localToWorld(b, grabLocalX, grabLocalY);
-  const dx = ptrX - worldGrab.x;
-  const dy = ptrY - worldGrab.y;
-
-  // Stiff damped spring pulls the grabbed corner toward pointer
-  const pullX = dx * 0.72;
-  const pullY = dy * 0.72;
-  b.x += pullX;
-  b.y += pullY;
-  b.vx = clamp((pullX / dt) * 0.5 + b.vx * 0.5, -MAX_SPEED, MAX_SPEED);
-  b.vy = clamp((pullY / dt) * 0.5 + b.vy * 0.5, -MAX_SPEED, MAX_SPEED);
-
-  const rx = worldGrab.x - b.x;
-  const ry = worldGrab.y - b.y;
-  const torque = rx * dy - ry * dx;
-  b.omega = clamp(b.omega * 0.75 + torque * b.invInertia * 0.18, -14, 14);
-  b.grounded = false;
-
-  const { ehw, ehh } = rotatedHalfExtents(b);
-  b.x = clamp(b.x, bounds.minX + ehw, Math.max(bounds.minX + ehw, bounds.maxX - ehw));
-  b.y = clamp(b.y, bounds.minY + ehh, Math.max(bounds.minY + ehh, bounds.maxY - ehh));
-}
-
-function solveBoundsAndShelf(b, dt) {
-  const { ehw, ehh } = rotatedHalfExtents(b);
-  const left = bounds.minX + ehw;
-  const right = bounds.maxX - ehw;
-  const top = bounds.minY + ehh;
-  const bottom = bounds.maxY - ehh;
-
-  b.grounded = false;
-
-  if (b.x < left) {
-    b.x = left;
-    if (b.vx < 0) {
-      b.omega += b.vy * 0.004;
-      b.vx = Math.abs(b.vx) * RESTITUTION;
-    }
-  } else if (b.x > right) {
-    b.x = right;
-    if (b.vx > 0) {
-      b.omega -= b.vy * 0.004;
-      b.vx = -Math.abs(b.vx) * RESTITUTION;
-    }
-  }
-
-  if (b.y < top) {
-    b.y = top;
-    if (b.vy < 0) b.vy = Math.abs(b.vy) * RESTITUTION;
-  } else if (b.y > bottom) {
-    b.y = bottom;
-    if (b.vy > 0) {
-      // Spin gently on oblique floor bounce
-      b.omega += (b.vx * 0.003 - b.omega * 0.35);
-      b.vy = b.vy > 85 ? -b.vy * RESTITUTION : 0;
-    }
-    b.vx *= Math.pow(FLOOR_FRICTION, dt * 60);
-    b.grounded = true;
-    // Settle resting angle smoothly toward nearest upright/flat orientation (0)
-    const norm = normalizeAngle(b.angle);
-    if (Math.abs(norm) < 0.75) {
-      b.omega -= norm * 16 * dt;
-      b.omega *= 0.84;
-    } else {
-      // Let upside-down/side letters tip onto their flat side
-      b.omega *= 0.8;
-      b.angle = normalizeAngle(b.angle) * 0.96;
-    }
-  }
-
-  // Solid shelf ledge ("can work with code!")
-  if (!shelf) return;
-  const horiz = b.x + ehw * 0.78 > shelf.left && b.x - ehw * 0.78 < shelf.right;
-  if (!horiz) return;
-
-  const prevY = b.y - b.vy * dt;
-  const prevBottom = prevY + ehh;
-  const prevTop = prevY - ehh;
-
-  if (b.vy >= -20 && prevBottom <= shelf.top + 16 && b.y + ehh > shelf.top) {
-    b.y = shelf.top - ehh;
-    if (b.vy > 85) {
-      b.vy = -b.vy * (RESTITUTION * 0.85);
-    } else {
-      b.vy = 0;
-    }
-    b.vx *= Math.pow(FLOOR_FRICTION, dt * 60);
-    b.grounded = true;
-    const norm = normalizeAngle(b.angle);
-    b.omega -= norm * 18 * dt;
-    b.omega *= 0.82;
-  } else if (b.vy < 0 && prevTop >= shelf.bottom - 14 && b.y - ehh < shelf.bottom) {
-    b.y = shelf.bottom + ehh;
-    b.vy = Math.abs(b.vy) * RESTITUTION;
-  } else if (b.y + ehh > shelf.top + 6 && b.y - ehh < shelf.bottom - 2) {
-    const distRight = shelf.right + 4 - (b.x - ehw);
-    const distLeft = b.x + ehw - (shelf.left - 4);
-    if (distRight > 0 && distRight < distLeft) {
-      b.x += distRight * 0.5;
-      if (b.vx < 0) b.vx = Math.abs(b.vx) * 0.35;
-    } else if (distLeft > 0) {
-      b.x -= distLeft * 0.5;
-      if (b.vx > 0) b.vx = -Math.abs(b.vx) * 0.35;
-    }
-  }
-}
-
-function solveBodyPair(i, j) {
-  const a = bodies[i];
-  const b = bodies[j];
-  const ea = rotatedHalfExtents(a);
-  const eb = rotatedHalfExtents(b);
-
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  // Prevent perpetual overlap-vs-chain oscillation on directly linked neighbors
-  const isAdjacent = Math.abs(i - j) === 1;
-  const scaleX = isAdjacent ? 0.58 : 0.86;
-  const scaleY = isAdjacent ? 0.58 : 0.9;
-  const overlapX = (ea.ehw + eb.ehw) * scaleX - Math.abs(dx);
-  const overlapY = (ea.ehh + eb.ehh) * scaleY - Math.abs(dy);
-  if (overlapX <= 0 || overlapY <= 0) return;
-
-  const invA = i === dragIdx ? 0 : a.invMass;
-  const invB = j === dragIdx ? 0 : b.invMass;
-  const invSum = invA + invB;
-  if (invSum === 0) return;
-
-  let nx = 0;
-  let ny = 0;
-  let pen = 0;
-  if (overlapX < overlapY) {
-    nx = dx >= 0 ? 1 : -1;
-    pen = overlapX;
-  } else {
-    ny = dy >= 0 ? 1 : -1;
-    pen = overlapY;
-  }
-
-  // Mass-weighted positional separation (no extra velocity bounce between resting letters)
-  const corr = pen * 0.5;
-  a.x -= nx * corr * (invA / invSum);
-  a.y -= ny * corr * (invA / invSum);
-  b.x += nx * corr * (invB / invSum);
-  b.y += ny * corr * (invB / invSum);
-
-  // Relative velocity impulse only on real impacts
-  const rvx = b.vx - a.vx;
-  const rvy = b.vy - a.vy;
-  const velAlongNormal = rvx * nx + rvy * ny;
-  if (velAlongNormal > 0) return;
-
-  const e = Math.abs(velAlongNormal) > 140 ? RESTITUTION * 0.5 : 0;
-  const imp = (-(1 + e) * velAlongNormal) / invSum;
-  a.vx -= nx * imp * invA;
-  a.vy -= ny * imp * invA;
-  b.vx += nx * imp * invB;
-  b.vy += ny * imp * invB;
-
-  const tx = -ny;
-  const ty = nx;
-  const vt = rvx * tx + rvy * ty;
-  const jt = (-vt * 0.25) / invSum;
-  a.vx -= tx * jt * invA;
-  a.vy -= ty * jt * invA;
-  b.vx += tx * jt * invB;
-  b.vy += ty * jt * invB;
-}
-
-function solveChainSegment(bodyA, sideA, nodeA, bodyB, sideB, nodeB, segLen) {
-  const pA = bodyA ? getPin(bodyA, sideA) : nodeA;
-  const pB = bodyB ? getPin(bodyB, sideB) : nodeB;
-  const dx = pB.x - pA.x;
-  const dy = pB.y - pA.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist <= segLen || dist === 0) return;
-
-  const diff = (dist - segLen) / dist;
-  const ox = dx * diff;
-  const oy = dy * diff;
-
-  const invA = bodyA ? (bodies.indexOf(bodyA) === dragIdx ? 0 : bodyA.invMass) : 1.4;
-  const invB = bodyB ? (bodies.indexOf(bodyB) === dragIdx ? 0 : bodyB.invMass) : 1.4;
-  const invSum = invA + invB;
-  if (invSum === 0) return;
-
-  const wA = invA / invSum;
-  const wB = invB / invSum;
-
-  if (bodyA && wA > 0) {
-    applyBodyCorrection(bodyA, pA.x, pA.y, ox * wA, oy * wA, 0.9);
-  } else if (nodeA && wA > 0) {
-    nodeA.x += ox * wA;
-    nodeA.y += oy * wA;
-  }
-
-  if (bodyB && wB > 0) {
-    applyBodyCorrection(bodyB, pB.x, pB.y, -ox * wB, -oy * wB, 0.9);
-  } else if (nodeB && wB > 0) {
-    nodeB.x -= ox * wB;
-    nodeB.y -= oy * wB;
-  }
-}
-
-function stepSub(dt) {
-  // Record pre-constraint positions so constraint corrections transfer true momentum!
-  const prevX = bodies.map((b) => b.x);
-  const prevY = bodies.map((b) => b.y);
-  const prevA = bodies.map((b) => b.angle);
-
-  // 1. Integrate linear & angular motion
-  for (let i = 0; i < bodies.length; i++) {
-    const b = bodies[i];
-    if (i === dragIdx) continue;
-    b.vy += GRAVITY * dt;
-    b.vx *= Math.pow(AIR_DRAG, dt * 60);
-    b.vy *= Math.pow(AIR_DRAG, dt * 60);
-    b.omega *= Math.pow(ANG_DRAG, dt * 60);
-
-    // Subtle restoring gravity torque when suspended by pins
-    b.vx = clamp(b.vx, -MAX_SPEED, MAX_SPEED);
-    b.vy = clamp(b.vy, -MAX_SPEED, MAX_SPEED);
-    b.omega = clamp(b.omega, -16, 16);
-
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    b.angle += b.omega * dt;
-  }
-
-  // 2. Integrate supple chain interior nodes with strong damping so they never pump energy
-  for (const l of links) {
-    for (const n of l.nodes) {
-      const vx = (n.x - n.ox) * CORD_DRAG;
-      const vy = (n.y - n.oy) * CORD_DRAG;
-      n.ox = n.x;
-      n.oy = n.y;
-      n.x += vx;
-      n.y += vy + GRAVITY * dt * dt * 0.45;
-    }
-  }
-
-  // 3. Constraint relaxation (grab, chain links, shelf, pairwise collisions, bounds)
-  for (let iter = 0; iter < CONSTRAINT_ITERS; iter++) {
-    solveGrab(dt);
-
-    for (let i = 0; i < links.length; i++) {
-      const l = links[i];
-      const nodes = l.nodes;
-      solveChainSegment(bodies[i], "right", null, null, null, nodes[0], l.segLen);
-      for (let k = 0; k < nodes.length - 1; k++) {
-        solveChainSegment(null, null, nodes[k], null, null, nodes[k + 1], l.segLen);
-      }
-      solveChainSegment(null, null, nodes[nodes.length - 1], bodies[i + 1], "left", null, l.segLen);
-
-      for (const n of nodes) {
-        n.x = clamp(n.x, bounds.minX + 2, Math.max(bounds.minX + 2, bounds.maxX - 2));
-        n.y = clamp(n.y, bounds.minY + 2, Math.max(bounds.minY + 2, bounds.maxY - 2));
-        if (
-          shelf &&
-          n.x > shelf.left &&
-          n.x < shelf.right &&
-          n.oy <= shelf.top + 8 &&
-          n.y > shelf.top
-        ) {
-          n.y = shelf.top;
-          n.ox = n.x - (n.x - n.ox) * 0.72;
-        }
-      }
-    }
-
-    for (let i = 0; i < bodies.length; i++) {
-      for (let j = i + 1; j < bodies.length; j++) {
-        solveBodyPair(i, j);
-      }
-    }
-
-    for (let i = 0; i < bodies.length; i++) {
-      if (i !== dragIdx) solveBoundsAndShelf(bodies[i], dt);
-    }
-  }
-
-  // 4. Clean PBD velocity update (never double-counts pre-gravity velocity!)
-  for (let i = 0; i < bodies.length; i++) {
-    if (i === dragIdx) continue;
-    const b = bodies[i];
-    const nvx = clamp((b.x - prevX[i]) / dt, -MAX_SPEED, MAX_SPEED);
-    const nvy = clamp((b.y - prevY[i]) / dt, -MAX_SPEED, MAX_SPEED);
-    const nom = clamp(normalizeAngle(b.angle - prevA[i]) / dt, -14, 14);
-    const damp = b.grounded ? 0.88 : 0.985;
-    b.vx = nvx * damp;
-    b.vy = nvy * damp;
-    b.omega = nom * (b.grounded ? 0.78 : 0.95);
-
-    // Dead-stop threshold scaled for heavier gravity so chains come to complete stillness
-    if (Math.abs(b.vx) < (b.grounded ? 26 : 10)) b.vx = 0;
-    if (Math.abs(b.vy) < (b.grounded ? 36 : 14)) b.vy = 0;
-    if (Math.abs(b.omega) < (b.grounded ? 0.45 : 0.16)) b.omega = 0;
-  }
-}
-
-function maxEnergy() {
-  let m = 0;
-  for (const b of bodies) {
-    m = Math.max(m, Math.abs(b.vx), Math.abs(b.vy), Math.abs(b.omega) * 30);
-  }
-  return m;
+  view.value = {
+    letters: world.bodies.map((b, i) => {
+      const g = glyphs[i];
+      return {
+        label: LETTERS[i],
+        style: {
+          transformOrigin: `${g.cx}px ${g.cy}px`,
+          transform: `translate3d(${b.x - g.cx}px, ${b.y - g.cy}px, 0) rotate(${b.a}rad)`,
+        },
+      };
+    }),
+    paths,
+    dots,
+  };
 }
 
 function loop(now) {
-  if (!lastTime) lastTime = now;
-  const frameDt = Math.min((now - lastTime) / 1000, 0.05);
+  // Real frame time, split into substeps: same speed at 60, 120 or 144 Hz
+  const frame = lastTime ? Math.min((now - lastTime) / 1000, 1 / 30) : 1 / 60;
   lastTime = now;
-  accumulator += frameDt;
-
-  const snapX = bodies.map((b) => b.x);
-  const snapY = bodies.map((b) => b.y);
-  const snapA = bodies.map((b) => b.angle);
-
-  while (accumulator >= FIXED_DT) {
-    const subDt = FIXED_DT / SUBSTEPS;
-    for (let s = 0; s < SUBSTEPS; s++) {
-      stepSub(subDt);
-    }
-    accumulator -= FIXED_DT;
+  if (frame > 0) {
+    const count = Math.ceil(frame / STEP);
+    for (let i = 0; i < count; i++) substep(world, frame / count);
   }
+  render();
 
-  let frameMove = 0;
-  for (let i = 0; i < bodies.length; i++) {
-    frameMove = Math.max(
-      frameMove,
-      Math.hypot(bodies[i].x - snapX[i], bodies[i].y - snapY[i]),
-      Math.abs(normalizeAngle(bodies[i].angle - snapA[i])) * 25
-    );
-  }
-
-  // Calm hysteresis damping when nearly at rest so hanging chains settle dead still
-  if (dragIdx === -1 && frameMove < 1.6) {
-    for (const b of bodies) {
-      b.vx *= 0.8;
-      b.vy *= 0.8;
-      b.omega *= 0.7;
-    }
-    for (const l of links) {
-      for (const n of l.nodes) {
-        n.ox = n.x - (n.x - n.ox) * 0.65;
-        n.oy = n.y - (n.y - n.oy) * 0.65;
-      }
-    }
-  }
-
-  syncView();
-
-  if (dragIdx !== -1 || frameMove > 0.35 || maxEnergy() > 52) {
-    sleepCounter = 0;
-    rafId = requestAnimationFrame(loop);
-  } else if (sleepCounter < 18) {
-    sleepCounter++;
-    rafId = requestAnimationFrame(loop);
+  // Sleep only when nothing has visibly moved for 1.5 s (by position, not speed)
+  const all = [...world.bodies, ...world.nodes];
+  const moved = all.some((b, i) => {
+    const r = rest[i];
+    return !r || Math.abs(b.x - r.x) > 4 || Math.abs(b.y - r.y) > 4 || Math.abs(b.a - r.a) > 0.1;
+  });
+  if (world.grab || moved) {
+    rest = all.map((b) => ({ x: b.x, y: b.y, a: b.a }));
+    calmTime = 0;
   } else {
-    for (const b of bodies) {
-      b.vx = 0;
-      b.vy = 0;
-      b.omega = 0;
-    }
-    for (const l of links) {
-      for (const n of l.nodes) {
-        n.ox = n.x;
-        n.oy = n.y;
-      }
-    }
-    rafId = 0;
-    lastTime = 0;
-    accumulator = 0;
+    calmTime += frame;
   }
+  rafId = calmTime < 1.5 ? requestAnimationFrame(loop) : 0;
 }
 
 function wake() {
-  sleepCounter = 0;
+  calmTime = 0;
+  rest = [];
   if (!rafId) {
     lastTime = 0;
     rafId = requestAnimationFrame(loop);
   }
 }
 
-function scheduleHint() {
-  clearTimeout(hintTimer);
-  if (hasGrabbed || !interactive.value) return;
-  hintTimer = window.setTimeout(() => {
-    if (!hasGrabbed && interactive.value && !engaged.value) {
-      showHint.value = true;
-    }
-  }, 10000);
+function pointerPosition(event) {
+  const r = arena.value.getBoundingClientRect();
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  return {
+    x: clamp(event.clientX, 2, window.innerWidth - 2) - r.left,
+    y: clamp(event.clientY, 2, window.innerHeight - 2) - r.top,
+  };
 }
 
-function dismissHint() {
-  hasGrabbed = true;
-  clearTimeout(hintTimer);
-  hintTimer = 0;
-  showHint.value = false;
-}
-
-function onGrab(idx, event) {
+function onGrab(i, event) {
   if (!interactive.value || event.button !== 0 || event.pointerType === "touch") return;
   event.preventDefault();
-  dismissHint();
+  hasGrabbed = true;
+  clearTimeout(hintTimer);
+  showHint.value = false;
 
   if (!engaged.value) {
     initPhysics();
     engaged.value = true;
   } else {
-    measureArena();
+    measureStatics();
   }
 
-  const ar = arena.value.getBoundingClientRect();
-  ptrX = event.clientX - ar.left;
-  ptrY = event.clientY - ar.top;
-  ptrHistory = [{ x: ptrX, y: ptrY, t: performance.now() }];
-
-  const local = worldToLocal(bodies[idx], ptrX, ptrY);
-  grabLocalX = local.x;
-  grabLocalY = local.y;
-  dragIdx = idx;
-  draggingIdx.value = idx;
+  const body = world.bodies[i];
+  const p = pointerPosition(event);
+  world.grab = {
+    body,
+    local: rotate(p.x - body.x, p.y - body.y, -body.a),
+    pointer: p,
+    target: createBody(p.x, p.y, 0),
+  };
+  draggingIdx.value = i;
 
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onRelease);
   window.addEventListener("pointercancel", onRelease);
+  window.addEventListener("blur", onRelease);
   wake();
 }
 
 function onMove(event) {
-  if (dragIdx === -1 || !arena.value) return;
-  const ar = arena.value.getBoundingClientRect();
-  ptrX = event.clientX - ar.left;
-  ptrY = event.clientY - ar.top;
-  const now = performance.now();
-  ptrHistory.push({ x: ptrX, y: ptrY, t: now });
-  while (ptrHistory.length > 6 || (ptrHistory.length > 2 && now - ptrHistory[0].t > 90)) {
-    ptrHistory.shift();
-  }
-  wake();
+  if (world.grab) world.grab.pointer = pointerPosition(event);
 }
 
 function onRelease() {
-  if (dragIdx !== -1) {
-    const b = bodies[dragIdx];
-    const now = performance.now();
-    const recent = ptrHistory.filter((p) => now - p.t < 90);
-    if (recent.length >= 2) {
-      const first = recent[0];
-      const last = recent[recent.length - 1];
-      const dt = Math.max((last.t - first.t) / 1000, 0.016);
-      b.vx = clamp(((last.x - first.x) / dt) * 0.92, -MAX_SPEED, MAX_SPEED);
-      b.vy = clamp(((last.y - first.y) / dt) * 0.92, -MAX_SPEED, MAX_SPEED);
-      // Add subtle wrist-flick spin based on where you held the letter
-      b.omega = clamp(b.omega + (grabLocalX * b.vy - grabLocalY * b.vx) * b.invInertia * 0.08, -14, 14);
-    }
-    dragIdx = -1;
-    draggingIdx.value = -1;
-    ptrHistory = [];
-  }
+  world.grab = null;
+  draggingIdx.value = -1;
   window.removeEventListener("pointermove", onMove);
   window.removeEventListener("pointerup", onRelease);
   window.removeEventListener("pointercancel", onRelease);
-  wake();
+  window.removeEventListener("blur", onRelease);
 }
 
 function reset() {
-  if (!engaged.value) return;
   onRelease();
   cancelAnimationFrame(rafId);
   rafId = 0;
-  accumulator = 0;
   engaged.value = false;
 }
 
+function onViewportChange() {
+  if (!engaged.value) return;
+  measureStatics();
+  wake();
+}
+
 function onResize() {
-  const mqDesktop = window.matchMedia("(min-width: 768px)").matches;
+  const desktop = window.matchMedia("(min-width: 768px)").matches;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  interactive.value = mqDesktop && !reduced;
+  interactive.value = desktop && !reduced;
   if (!interactive.value) {
     clearTimeout(hintTimer);
     showHint.value = false;
     reset();
     return;
   }
-  scheduleHint();
-  if (engaged.value) {
-    measureArena();
-    for (const b of bodies) solveBoundsAndShelf(b, FIXED_DT);
-    syncView();
-    wake();
+  clearTimeout(hintTimer);
+  if (!hasGrabbed) {
+    hintTimer = window.setTimeout(() => {
+      if (!hasGrabbed && !engaged.value) showHint.value = true;
+    }, 10000);
   }
+  onViewportChange();
 }
 
 onMounted(() => {
   onResize();
   window.addEventListener("resize", onResize);
+  window.addEventListener("scroll", onViewportChange, { passive: true, capture: true });
 });
 
 onBeforeUnmount(() => {
   clearTimeout(hintTimer);
-  cancelAnimationFrame(rafId);
+  reset();
   window.removeEventListener("resize", onResize);
-  window.removeEventListener("pointermove", onMove);
-  window.removeEventListener("pointerup", onRelease);
-  window.removeEventListener("pointercancel", onRelease);
+  window.removeEventListener("scroll", onViewportChange, { capture: true });
 });
 </script>
 
